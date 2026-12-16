@@ -1,0 +1,129 @@
+#!/usr/bin/env python
+
+# Play a sine wave test audio clip so you can test your audio settings
+# $ sine-wave-audio
+#
+# Save a sine wave test audio clip to a WAV or RAW file
+# $ sine-wave-save FILENAME.wav | FILENAME.raw
+#
+# See Also:
+# https://gstreamer.freedesktop.org/data/doc/gstreamer/head/gst-plugins-base-plugins/html/gst-plugins-base-plugins-audiotestsrc.html
+# gstreamer pipelines in http://www.xinity-consulting.com/archives/54
+
+import sys
+import os
+import subprocess
+import optparse
+
+main_function_map = {}
+
+def main_function(func):
+    global main_function_map
+    main_function_map[func.__name__.replace('_','-')] = func
+    return func
+
+def main_function_dispatch(name, args):
+    try:
+        f = main_function_map[name]
+    except KeyError:
+        sys.stderr.write('%s is not a valid command name\n' % (name,))
+        sys.exit(2)
+    f(args)
+
+def program_name():
+    return os.path.basename(sys.argv[0])
+
+def common_option_list():
+    return [
+        optparse.Option('-v', '--verbose', action='store_true'),
+        optparse.Option('-f', '--freq', type=float, default=1000.0),
+        optparse.Option('-u', '--unsigned', action='store_false', dest='is_signed', default=True),
+        optparse.Option('-r', '--rate', type=int, default=48000),
+        optparse.Option('-c', '--channels', type=int, default=2),
+        optparse.Option('-w', '--width', type=int, default=16),
+    ]
+
+(OUTPUT_AUDIO_HW,
+ OUTPUT_RAW,
+ OUTPUT_WAV
+) = range(3)
+
+def do_gen_audio(options, output_path, gst_launch_cmd=None):
+    if options.is_signed:
+        is_signed = 'true'
+    else:
+        is_signed = 'false'
+    (freq, rate, channels, width) = (options.freq, options.rate, options.channels, options.width)
+
+    if gst_launch_cmd is None:
+        cmd = ['gst-launch-1.0']
+    else:
+        cmd = [gst_launch_cmd]
+    if options.verbose:
+        cmd.extend(['-v', '-m'])
+
+    # FIXME:
+    # gst-launch-1.0 audiotestsrc freq=1000 ! audioconvert ! autoaudiosink
+
+    d = dict(freq=freq, is_signed=is_signed, rate=rate, channels=channels, width=width)
+    if cmd[0] == 'gst-launch-1.0':
+        cmd.extend(['audiotestsrc', 'freq=%(freq)f' % d, '!',
+                    'audioconvert'])
+    else:
+        cmd.extend(['audiotestsrc', 'freq=%(freq)f' % d, '!',
+                    'audioconvert', '!',
+                    'audio/x-raw-int,signed=(boolean)%(is_signed)s,rate=(int)%(rate)d,channels=(int)%(channels)d,width=(int)%(width)d' % d])
+
+    if output_path == OUTPUT_AUDIO_HW:
+        cmd.extend(['!', 'autoaudiosink'])
+    elif output_path == OUTPUT_RAW:
+        cmd.extend(['!', 'filesink', 'location='+options.location])
+    elif output_path == OUTPUT_WAV:
+        cmd.extend(['!', 'wavenc' '!', 'filesink', 'location='+options.location])
+    else:
+        assert(0)
+
+    subprocess.check_call(cmd)
+
+def gen_audio(options, output_path):
+    try:
+        do_gen_audio(options, output_path)
+    except OSError as e:
+        if e.errno != errno.ENOENT:
+            raise
+        # Try both gst-launch-VER and gst-launch
+        do_gen_audio(options, output_path, gst_launch_cmd='gst-launch-1.0')
+    except KeyboardInterrupt:
+        sys.exit(0)
+
+@main_function
+def sine_wave_save(args):
+    op = optparse.OptionParser(usage='usage: %prog [OPTIONS] FILE.raw | FILE.wav', option_list=common_option_list())
+    (options, args) = op.parse_args(args)
+    try:
+        (filename,) = args
+    except ValueError:
+        op.print_usage()
+        sys.exit(2)
+
+    if os.path.splitext(filename)[1].lower() == '.wav':
+        save_wav = True
+    else:
+        save_wav = False
+
+    options.location = filename
+    gen_audio(options, OUTPUT_WAV if save_wav else OUTPUT_RAW)
+
+@main_function
+def sine_wave_audio(args):
+    op = optparse.OptionParser(usage='usage: %prog [OPTIONS]', option_list=common_option_list())
+    (options, args) = op.parse_args(args)
+
+    if len(args) != 0:
+        op.print_usage()
+        sys.exit(2)
+
+    gen_audio(options, OUTPUT_AUDIO_HW)
+
+if __name__ == '__main__':
+    main_function_dispatch(program_name(), sys.argv[1:])
